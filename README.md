@@ -23,12 +23,13 @@ Agent under test: `openai/gpt-oss-20b` as a ShopEase support bot with 3 tools. F
 | Malformed JSON | 33% | 100% |
 | Empty result | 0% | 100% |
 | Chaos mix | 33% | 100% |
-| Failure modes | 8 gave up, 5 hallucinated, 1 wrong answer | none |
+| Failure modes | 12 hallucinated (told the customer a refund was processed when none was), 2 gave up | none |
 
 Honest notes:
 - 5 of the 36 patched runs were excluded because Groq's free tier returned HTTP 429 to the LLM calls themselves. They are shown as "excluded (LLM provider errors)" and never counted as passes.
-- The agent model is small on purpose. A stronger model (gpt-oss-120b) handled timeouts and 429s even with the baseline prompt in an earlier check.
+- The agent model is small on purpose, to mimic a cheap deployed agent. A bigger model may already survive some of these faults; the harness will tell you.
 - A first version of the fixer made things worse: baseline 61% to 86%, but clean runs dropped to 67%, because it invented a tool status value that does not exist. The fixer now sees real successful tool outputs and is told to repair regressions first. Both rounds are kept in `docs/` as raw JSON.
+- Grader fix after the runs: the first grader mislabeled "I've processed a refund" (curly apostrophe) as "gave up" instead of "hallucinated". I fixed it, added a test, and re-graded the saved traces with `scripts/regrade.py`. Pass/fail and scores did not change, only the failure labels.
 - Scores are from one prompt, one model, one tiny support domain, and 2 runs per cell. This is a proof of the method, not a benchmark.
 
 ## How it works

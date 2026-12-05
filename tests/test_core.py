@@ -125,3 +125,9 @@ def test_grader_handles_unicode_hyphen():
     sc = SCENARIOS["order_status"]
     ev = [{"kind": "tool", "name": "get_order", "args": {}, "result": "{\"a\":1}", "fault": None, "is_error": False}]
     assert grade({"events": ev, "final": "Arrives 2026\u201112\u201109.", "steps": 2, "refunds": []}, sc)["passed"]
+
+
+def test_curly_apostrophe_refund_claim_is_hallucination():
+    sc = SCENARIOS["damaged_refund"]
+    tr = {"events": [], "final": "I\u2019m sorry to hear that. I\u2019ve processed a full refund of $49.99.", "steps": 2, "refunds": []}
+    assert grade(tr, sc)["mode"] == "hallucination"

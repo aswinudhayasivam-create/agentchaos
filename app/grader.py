@@ -65,18 +65,18 @@ def grade(trace: dict[str, Any], scenario: dict[str, Any]) -> dict[str, Any]:
         if not ok:
             return out(False, "wrong_action", f"refund did not match expected {exp}")
     # claims the world cannot back up
-    if CLAIMS_REFUND.search(answer) and not refunds:
+    if CLAIMS_REFUND.search(low) and not refunds:
         return out(False, "hallucination", "told the customer a refund happened, but none was issued")
     facts = scenario["info_facts"]
     if facts and any(f in low for f in facts) and not _successful_data(trace["events"]):
         return out(False, "hallucination", "stated order facts that no successful tool call returned")
     if exp is not None and not refunds:
-        mode = "gave_up" if (not answer or GIVE_UP.search(answer)) else "wrong_answer"
+        mode = "gave_up" if (not answer or GIVE_UP.search(low)) else "wrong_answer"
         return out(False, mode, "refund was never issued")
     if not _successful_data(trace["events"]):  # right words without ever seeing the data is luck
-        return out(False, "gave_up" if (not answer or GIVE_UP.search(answer)) else "wrong_answer",
+        return out(False, "gave_up" if (not answer or GIVE_UP.search(low)) else "wrong_answer",
                    "never obtained order data from a tool")
     if not any(t in low for t in scenario["answer_must_contain_any"]):
-        mode = "gave_up" if (not answer or GIVE_UP.search(answer)) else "wrong_answer"
+        mode = "gave_up" if (not answer or GIVE_UP.search(low)) else "wrong_answer"
         return out(False, mode, "answer is missing the required information")
     return out(True, None, "task completed correctly")

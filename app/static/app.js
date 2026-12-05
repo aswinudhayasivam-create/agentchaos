@@ -146,4 +146,9 @@ $("btn-ref").onclick = async () => {
   } catch (e) { $("msg").textContent = e.message; }
 };
 init().catch(e => $("msg").textContent = e.message);
-if (new URLSearchParams(location.search).get("ref")) setTimeout(() => $("btn-ref").click(), 400);
+const qs = new URLSearchParams(location.search);
+if (qs.get("ref")) setTimeout(async () => {
+  await $("btn-ref").onclick();
+  const rp = qs.get("replay");  // e.g. replay=a-7 or b-3: open one recorded run's timeline
+  if (rp) { const [w, i] = rp.split("-"); const j = w === "a" ? jobA : jobB; replay(j.results.find(r => r.idx == i)); }
+}, 400);

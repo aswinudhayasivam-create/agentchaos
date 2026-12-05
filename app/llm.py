@@ -21,7 +21,7 @@ class LLMToolFormatError(LLMError):
 class LLMClient:
     def __init__(self, model: str | None = None, api_key: str | None = None,
                  base_url: str | None = None, rpm: float | None = None):
-        self.model = model or os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
+        self.model = model or os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
         self.api_key = api_key or os.getenv("LLM_API_KEY") or os.getenv("GROQ_API_KEY", "")
         self.base_url = (base_url or os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1")).rstrip("/")
         self.rpm = float(rpm or os.getenv("LLM_RPM", "24"))
@@ -45,12 +45,14 @@ class LLMClient:
             time.sleep(delay)
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None,
-             temperature: float = 0.2, max_tokens: int = 700) -> dict[str, Any]:
+             temperature: float = 0.2, max_tokens: int = 1500) -> dict[str, Any]:
         """Return {"content": str, "tool_calls": [{"id","name","arguments"}]}."""
         if not self.configured:
             raise LLMError("No LLM API key configured (set GROQ_API_KEY or LLM_API_KEY).")
         payload: dict[str, Any] = {"model": self.model, "messages": messages,
                                    "temperature": temperature, "max_tokens": max_tokens}
+        if "gpt-oss" in self.model:
+            payload["reasoning_effort"] = "low"  # keep free-tier token use small
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"

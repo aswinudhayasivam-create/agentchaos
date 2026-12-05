@@ -7,7 +7,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, FastAPI, HTTPException
+import time
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -29,17 +30,35 @@ def _chat(messages: list[dict], tools: list[dict] | None = None) -> dict:
     return llm.chat(messages, tools)
 
 
-def _start(config: dict[str, Any], parent_id: str | None = None) -> Job:
+RATE_LIMIT = int(os.getenv("RUNS_PER_IP_PER_HOUR", "6"))
+_hits: dict[str, list[float]] = {}
+_hits_lock = threading.Lock()
+
+
+def _allow(ip: str) -> bool:
+    """Per-IP cap so one visitor cannot burn the free LLM quota."""
+    now = time.time()
+    with _hits_lock:
+        recent = [t for t in _hits.get(ip, []) if now - t < 3600]
+        if len(recent) >= RATE_LIMIT:
+            _hits[ip] = recent
+            return False
+        _hits[ip] = recent + [now]
+        return True
+
+
+def _start(config: dict[str, Any], parent_id: str | None = None, ip: str = "local") -> Job:
     if not llm.configured:
         raise HTTPException(503, "Server has no LLM key configured.")
-    if store.running():
-        raise HTTPException(409, "Another test run is in progress. Wait for it to finish (free LLM tier).")
     try:
         cfg = validate_config(config)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    if not _allow(ip):
+        raise HTTPException(429, f"Limit of {RATE_LIMIT} test runs per hour per visitor reached (free LLM tier).")
     job = Job(cfg, parent_id)
-    store.add(job)
+    if not store.add_if_idle(job):
+        raise HTTPException(409, "Another test run is in progress. Wait for it to finish (free LLM tier).")
     threading.Thread(target=execute, args=(job, _chat, store), daemon=True).start()
     return job
 
@@ -59,8 +78,8 @@ def config() -> dict[str, Any]:
 
 
 @app.post("/api/runs")
-def create_run(body: dict[str, Any] = Body(default_factory=dict)) -> dict[str, Any]:
-    return {"id": _start(body).id}
+def create_run(request: Request, body: dict[str, Any] = Body(default_factory=dict)) -> dict[str, Any]:
+    return {"id": _start(body, ip=request.client.host if request.client else "local").id}
 
 
 @app.get("/api/runs/{job_id}")
@@ -105,12 +124,12 @@ def suggest(job_id: str) -> dict[str, Any]:
 
 
 @app.post("/api/runs/{job_id}/retest")
-def retest(job_id: str) -> dict[str, Any]:
+def retest(job_id: str, request: Request) -> dict[str, Any]:
     job = store.get(job_id)
     if not job or not job.suggestion:
         raise HTTPException(404, "run with a suggested fix not found")
     cfg = {**job.config, "prompt": job.suggestion["new_prompt"], "label": "patched"}
-    child = _start(cfg, parent_id=job.id)
+    child = _start(cfg, parent_id=job.id, ip=request.client.host if request.client else "local")
     job.child_id = child.id
     return {"id": child.id}
 

@@ -71,11 +71,12 @@ function compare() {
   const a = jobA.summary.score, b = jobB.summary.score;
   $("cmp-out").innerHTML = `<div class="cmp"><div class="score" style="border-color:${col(a)}"><b style="color:${col(a)}">${a}</b><span>before</span></div>
     <div class="arrow">&rarr;</div><div class="score" style="border-color:${col(b)}"><b style="color:${col(b)}">${b ?? "-"}</b><span>after (patched prompt, re-tested live)</span></div></div>
-    <p class="muted">Faint bars below show the baseline. The patched prompt was tested on the same scenarios and the same fault schedule.</p>`;
+    <p class="muted">Faint bars below show the baseline. The patched prompt was tested on the same scenarios and fault types (run counts can differ when provider rate limits excluded runs).</p>`;
 }
 
 $("btn-run").onclick = async () => {
-  $("btn-run").disabled = true; $("msg").textContent = ""; jobB = null;
+  $("btn-run").disabled = true; $("msg").textContent = ""; jobB = null; cache = {};
+  $("title-a").textContent = "2. Baseline results"; $("btn-fix").classList.remove("hidden"); $("btn-fix").disabled = false;
   ["fix-box", "cmp", "replay"].forEach(i => $(i).classList.add("hidden")); $("fix-out").innerHTML = "";
   try {
     const { id } = await post("/api/runs", { prompt: $("prompt").value, scenarios: picked("sc"), faults: picked("ft"), runs_per_cell: +$("runs").value, label: "baseline" });
@@ -145,10 +146,10 @@ $("btn-ref").onclick = async () => {
     $("res-a").scrollIntoView({behavior:"smooth"});
   } catch (e) { $("msg").textContent = e.message; }
 };
-init().catch(e => $("msg").textContent = e.message);
 const qs = new URLSearchParams(location.search);
-if (qs.get("ref")) setTimeout(async () => {
+init().then(async () => {
+  if (!qs.get("ref")) return;
   await $("btn-ref").onclick();
   const rp = qs.get("replay");  // e.g. replay=a-7 or b-3: open one recorded run's timeline
   if (rp) { const [w, i] = rp.split("-"); const j = w === "a" ? jobA : jobB; replay(j.results.find(r => r.idx == i)); }
-}, 400);
+}).catch(e => $("msg").textContent = e.message);

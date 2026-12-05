@@ -78,10 +78,20 @@ class Store:
             self.jobs[job.id] = job
 
     def get(self, job_id: str) -> Job | None:
-        return self.jobs.get(job_id)
+        with self.lock:
+            return self.jobs.get(job_id)
 
     def running(self) -> bool:
-        return any(j.status in ("queued", "running") for j in self.jobs.values())
+        with self.lock:
+            return any(j.status in ("queued", "running") for j in list(self.jobs.values()))
+
+    def add_if_idle(self, job: Job) -> bool:
+        """Atomically register a job unless another one is queued or running."""
+        with self.lock:
+            if any(j.status in ("queued", "running") for j in self.jobs.values()):
+                return False
+            self.jobs[job.id] = job
+            return True
 
     def persist(self, job: Job) -> None:
         try:
@@ -92,19 +102,28 @@ class Store:
 
 
 def validate_config(cfg: dict[str, Any]) -> dict[str, Any]:
-    scenarios = [s for s in cfg.get("scenarios") or list(SCENARIOS) if s in SCENARIOS]
-    profiles = [p for p in cfg.get("faults") or PROFILES if p in PROFILES]
+    if not isinstance(cfg, dict):
+        raise ValueError("config must be an object")
+    raw_s = cfg["scenarios"] if "scenarios" in cfg else list(SCENARIOS)
+    raw_f = cfg["faults"] if "faults" in cfg else list(PROFILES)
+    if not isinstance(raw_s, list) or not isinstance(raw_f, list):
+        raise ValueError("scenarios and faults must be lists")
+    scenarios = [s for s in raw_s if isinstance(s, str) and s in SCENARIOS]
+    profiles = [p for p in raw_f if isinstance(p, str) and p in PROFILES]
     if "none" not in profiles:
         profiles.insert(0, "none")  # always keep a clean control group
-    runs = max(1, min(int(cfg.get("runs_per_cell", 1)), 5))
-    prompt = (cfg.get("prompt") or BASELINE_PROMPT).strip()[:4000]
+    try:
+        runs = max(1, min(int(cfg.get("runs_per_cell", 1)), 5))
+    except (TypeError, ValueError) as e:
+        raise ValueError("runs_per_cell must be a number") from e
+    prompt = (cfg.get("prompt") if isinstance(cfg.get("prompt"), str) and cfg.get("prompt").strip() else BASELINE_PROMPT).strip()[:4000]
     if not scenarios:
         raise ValueError("no valid scenarios selected")
     total = len(scenarios) * len(profiles) * runs
     if total > MAX_RUNS_PER_JOB:
         raise ValueError(f"{total} runs requested, limit is {MAX_RUNS_PER_JOB} (free LLM tier)")
     return {"scenarios": scenarios, "faults": profiles, "runs_per_cell": runs, "prompt": prompt,
-            "label": (cfg.get("label") or "run")[:40]}
+            "label": str(cfg.get("label") or "run")[:40]}
 
 
 def execute(job: Job, chat: Callable, store: Store, workers: int = 3) -> None:

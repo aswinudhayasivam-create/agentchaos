@@ -38,7 +38,7 @@ class FaultInjector:
         if profile not in PROFILES:
             raise ValueError(f"unknown fault profile {profile}")
         self.profile = profile
-        self.rng = random.Random(seed)
+        self.seed = seed
         self.faults_per_tool = faults_per_tool
         self.seen: dict[str, int] = {}
         self.injected: list[dict[str, Any]] = []
@@ -49,6 +49,6 @@ class FaultInjector:
         self.seen[tool] = n + 1
         if self.profile == "none" or n >= self.faults_per_tool:
             return None
-        kind = self.rng.choice(list(FAULT_TYPES)) if self.profile == "chaos" else self.profile
+        kind = random.Random(f"{self.seed}:{tool}:{n}").choice(list(FAULT_TYPES)) if self.profile == "chaos" else self.profile
         self.injected.append({"tool": tool, "fault": kind})
         return kind

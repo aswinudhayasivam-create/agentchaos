@@ -47,7 +47,7 @@ def _start(config: dict[str, Any], parent_id: str | None = None) -> Job:
 @app.get("/api/health")
 def health() -> dict[str, Any]:
     return {"ok": True, "llm_configured": llm.configured, "model": llm.model, "fixer_model": fixer_llm.model,
-            "llm_calls": llm.calls, "llm_retries": llm.retries}
+            "llm_calls": llm.calls, "llm_retries": llm.retries, "llm_tokens": llm.tokens}
 
 
 @app.get("/api/config")

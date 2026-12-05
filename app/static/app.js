@@ -19,7 +19,7 @@ async function init() {
   $("scenarios").innerHTML = Object.entries(CFG.scenarios).map(([k, v]) =>
     `<label><input type="checkbox" name="sc" value="${k}" checked><span>${esc(v.title)}<small>"${esc(v.task)}"</small></span></label>`).join("");
   $("faults").innerHTML = CFG.profiles.filter(p => p !== "none").map(p =>
-    `<label><input type="checkbox" name="ft" value="${p}" ${p === "chaos" ? "" : "checked"}><span>${p}<small>${esc(CFG.faults[p])}</small></span></label>`).join("");
+    `<label><input type="checkbox" name="ft" value="${p}" ${["timeout", "malformed_json", "empty"].includes(p) ? "checked" : ""}><span>${p}<small>${esc(CFG.faults[p])}</small></span></label>`).join("");
   document.querySelectorAll("#setup input").forEach(i => i.addEventListener("input", count));
   count();
   if (!CFG.has_reference) $("btn-ref").classList.add("hidden");

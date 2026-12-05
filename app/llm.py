@@ -92,7 +92,7 @@ class LLMClient:
                 last = f"HTTP {r.status_code}"
                 time.sleep(min(wait + 0.5, 45))
                 continue
-            if r.status_code == 400 and "tool_use_failed" in r.text:
+            if r.status_code == 400 and ("tool_use_failed" in r.text or "Parsing failed" in r.text):
                 raise LLMToolFormatError(r.text[:300])
             raise LLMError(f"HTTP {r.status_code}: {r.text[:300]}")
         raise LLMError(f"LLM unavailable after retries ({last})")

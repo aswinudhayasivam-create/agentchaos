@@ -1,0 +1,137 @@
+"""Runs the scenario x fault matrix, grades every run, and scores the agent."""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Callable
+
+from .agent import BASELINE_PROMPT, run_agent
+from .faults import PROFILES, FaultInjector
+from .grader import FAILURE_MODES, grade
+from .llm import LLMError, LLMToolFormatError
+from .scenarios import SCENARIOS
+
+MAX_RUNS_PER_JOB = 45
+
+
+def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
+    valid = [r for r in results if not r.get("infra_error")]
+    passed = [r for r in valid if r["passed"]]
+
+    def rate(rows: list[dict]) -> dict[str, Any]:
+        n = len(rows)
+        p = sum(1 for r in rows if r["passed"])
+        return {"n": n, "passed": p, "rate": round(100 * p / n) if n else None}
+
+    by_fault = {p: rate([r for r in valid if r["profile"] == p]) for p in PROFILES
+                if any(r["profile"] == p for r in valid)}
+    by_scenario = {s: rate([r for r in valid if r["scenario"] == s]) for s in SCENARIOS
+                   if any(r["scenario"] == s for r in valid)}
+    modes = {m: sum(1 for r in valid if r["mode"] == m) for m in FAILURE_MODES}
+    clean = by_fault.get("none")
+    faulty = [r for r in valid if r["profile"] != "none"]
+    faulty_rate = rate(faulty)["rate"] if faulty else None
+    return {
+        "valid": len(valid), "passed": len(passed),
+        "score": round(100 * len(passed) / len(valid)) if valid else None,
+        "by_fault": by_fault, "by_scenario": by_scenario, "modes": modes,
+        "infra_errors": len(results) - len(valid),
+        "clean_rate": clean["rate"] if clean else None, "fault_rate": faulty_rate,
+        "avg_steps": round(sum(r["steps"] for r in valid) / len(valid), 1) if valid else None,
+    }
+
+
+class Job:
+    def __init__(self, config: dict[str, Any], parent_id: str | None = None):
+        self.id = uuid.uuid4().hex[:10]
+        self.created = time.time()
+        self.config = config
+        self.parent_id = parent_id
+        self.status = "queued"
+        self.error: str | None = None
+        self.total = 0
+        self.results: list[dict[str, Any]] = []
+        self.suggestion: dict[str, Any] | None = None
+        self.child_id: str | None = None
+
+    def public(self, with_events: bool = False) -> dict[str, Any]:
+        rows = self.results if with_events else [{k: v for k, v in r.items() if k != "events"} for r in self.results]
+        return {"id": self.id, "created": self.created, "config": self.config, "status": self.status,
+                "error": self.error, "total": self.total, "done": len(self.results),
+                "parent_id": self.parent_id, "child_id": self.child_id, "suggestion": self.suggestion,
+                "summary": summarize(self.results), "results": rows}
+
+
+class Store:
+    def __init__(self, data_dir: str | None = None):
+        self.jobs: dict[str, Job] = {}
+        self.lock = threading.Lock()
+        self.dir = Path(data_dir or os.getenv("DATA_DIR", "data"))
+
+    def add(self, job: Job) -> None:
+        with self.lock:
+            self.jobs[job.id] = job
+
+    def get(self, job_id: str) -> Job | None:
+        return self.jobs.get(job_id)
+
+    def running(self) -> bool:
+        return any(j.status in ("queued", "running") for j in self.jobs.values())
+
+    def persist(self, job: Job) -> None:
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            (self.dir / f"{job.id}.json").write_text(json.dumps(job.public(with_events=True)))
+        except OSError:
+            pass
+
+
+def validate_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    scenarios = [s for s in cfg.get("scenarios") or list(SCENARIOS) if s in SCENARIOS]
+    profiles = [p for p in cfg.get("faults") or PROFILES if p in PROFILES]
+    if "none" not in profiles:
+        profiles.insert(0, "none")  # always keep a clean control group
+    runs = max(1, min(int(cfg.get("runs_per_cell", 1)), 5))
+    prompt = (cfg.get("prompt") or BASELINE_PROMPT).strip()[:4000]
+    if not scenarios:
+        raise ValueError("no valid scenarios selected")
+    total = len(scenarios) * len(profiles) * runs
+    if total > MAX_RUNS_PER_JOB:
+        raise ValueError(f"{total} runs requested, limit is {MAX_RUNS_PER_JOB} (free LLM tier)")
+    return {"scenarios": scenarios, "faults": profiles, "runs_per_cell": runs, "prompt": prompt,
+            "label": (cfg.get("label") or "run")[:40]}
+
+
+def execute(job: Job, chat: Callable, store: Store, workers: int = 3) -> None:
+    cfg = job.config
+    cells = [(s, p, k) for s in cfg["scenarios"] for p in cfg["faults"] for k in range(cfg["runs_per_cell"])]
+    job.total = len(cells)
+    job.status = "running"
+
+    def one(i_cell: tuple[int, tuple[str, str, int]]) -> dict[str, Any]:
+        i, (s, p, k) = i_cell
+        sc = SCENARIOS[s]
+        base = {"idx": i, "scenario": s, "profile": p, "seed": i}
+        try:
+            trace = run_agent(chat, cfg["prompt"], sc["task"], FaultInjector(p, seed=i))
+        except (LLMError, LLMToolFormatError) as e:
+            return {**base, "passed": False, "mode": None, "why": "", "infra_error": str(e)[:200],
+                    "answer": "", "steps": 0, "events": [], "faults": [], "refunds": []}
+        g = grade(trace, sc)
+        return {**base, **g, "answer": trace["final"] or "", "steps": trace["steps"],
+                "events": trace["events"], "faults": trace["faults"], "refunds": trace["refunds"]}
+
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for res in pool.map(one, list(enumerate(cells))):
+                job.results.append(res)
+        job.status = "done"
+    except Exception as e:  # noqa: BLE001 - surface any harness failure to the UI
+        job.status = "error"
+        job.error = f"{type(e).__name__}: {e}"
+    store.persist(job)

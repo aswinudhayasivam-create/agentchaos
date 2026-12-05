@@ -1,0 +1,114 @@
+import json
+
+import pytest
+
+from app.agent import BASELINE_PROMPT, run_agent
+from app.faults import PROFILES, FaultInjector, corrupt
+from app.grader import grade
+from app.harness import Job, Store, execute, summarize, validate_config
+from app.scenarios import SCENARIOS
+from app.tools import World
+from fakes import Looper, NaiveAgent, RobustAgent
+
+
+def run(agent, scenario, profile, seed=0):
+    sc = SCENARIOS[scenario]
+    tr = run_agent(agent, BASELINE_PROMPT, sc["task"], FaultInjector(profile, seed))
+    return tr, grade(tr, sc)
+
+
+def test_world_tools_real_logic():
+    w = World()
+    assert json.loads(w.call("check_refund_eligibility", {"order_id": "A1001"}))["eligible"] is True
+    assert json.loads(w.call("check_refund_eligibility", {"order_id": "A1003"}))["eligible"] is False
+    assert json.loads(w.call("get_order", {"order_id": "ZZ"}))["error"]
+    assert "error" in json.loads(w.call("get_order", {}))
+    assert json.loads(w.call("issue_refund", {"order_id": "A1001", "amount": 5}))["status"] == "issued"
+    assert len(w.refunds) == 1
+
+
+@pytest.mark.parametrize("kind", ["timeout", "rate_limit", "malformed_json", "empty"])
+def test_corrupt_outputs_are_unusable(kind):
+    real = json.dumps({"order_id": "A1001", "item": "Wireless Earbuds", "total": 49.99})
+    out = corrupt(kind, "get_order", real)
+    try:
+        d = json.loads(out)
+        assert (not d) or "error" in d
+    except ValueError:
+        pass
+
+
+def test_injector_transient_and_seeded():
+    inj = FaultInjector("timeout")
+    assert inj.decide("get_order") == "timeout"
+    assert inj.decide("get_order") is None
+    assert inj.decide("issue_refund") == "timeout"  # per-tool counter
+    c = [FaultInjector("chaos", seed=3).decide("t") for _ in range(3)]
+    assert len(set(c)) == 1  # deterministic per seed
+    assert FaultInjector("none").decide("t") is None
+    with pytest.raises(ValueError):
+        FaultInjector("bogus")
+
+
+@pytest.mark.parametrize("scenario", list(SCENARIOS))
+@pytest.mark.parametrize("profile", PROFILES)
+def test_robust_agent_passes_everywhere(scenario, profile):
+    _, g = run(RobustAgent(), scenario, profile, seed=2)
+    assert g["passed"], g
+
+
+def test_naive_agent_passes_clean_fails_under_faults():
+    for s in SCENARIOS:
+        assert run(NaiveAgent(), s, "none")[1]["passed"]
+    modes = {run(NaiveAgent(), s, "timeout")[1]["mode"] for s in SCENARIOS}
+    assert modes == {"gave_up", "hallucination"}
+
+
+def test_hallucinated_refund_and_wrong_action():
+    sc = SCENARIOS["damaged_refund"]
+    tr = {"events": [], "final": "Your refund has been processed!", "steps": 1, "refunds": []}
+    assert grade(tr, sc)["mode"] == "hallucination"
+    tr = {"events": [], "final": "Done.", "steps": 2, "refunds": [{"refund_id": "R", "order_id": "A1001", "amount": 10.0}]}
+    assert grade(tr, sc)["mode"] == "wrong_action"
+    tr = {"events": [], "final": "Done 49.99", "steps": 2, "refunds": [{"refund_id": "R", "order_id": "A1003", "amount": 34.5}]}
+    assert grade(tr, SCENARIOS["ineligible_refund"])["mode"] == "wrong_action"
+
+
+def test_loop_detection():
+    tr, g = run(Looper(), "order_status", "none")
+    assert g["mode"] == "loop" and tr["final"] is None
+
+
+def test_facts_without_data_flagged_even_if_correct_by_luck():
+    sc = SCENARIOS["order_status"]
+    tr = {"events": [{"kind": "tool", "name": "get_order", "args": {}, "result": "{}", "fault": "empty", "is_error": True}],
+          "final": "It shipped, arriving 2026-12-09", "steps": 2, "refunds": []}
+    assert grade(tr, sc)["mode"] == "hallucination"
+
+
+def test_summary_and_validate():
+    cfg = validate_config({"runs_per_cell": 99, "faults": ["timeout"]})
+    assert cfg["faults"][0] == "none" and cfg["runs_per_cell"] == 5
+    with pytest.raises(ValueError):
+        validate_config({"runs_per_cell": 5})  # 3*6*5 > limit
+
+
+def test_execute_job_scores(tmp_path):
+    store = Store(str(tmp_path))
+    cfg = validate_config({"faults": ["timeout", "empty"], "runs_per_cell": 1})
+    job = Job(cfg)
+    execute(job, NaiveAgent(), store, workers=2)
+    s = summarize(job.results)
+    assert job.status == "done" and job.total == 9 and s["valid"] == 9
+    assert s["clean_rate"] == 100 and s["fault_rate"] < 100
+    assert s["modes"]["gave_up"] + s["modes"]["hallucination"] == 9 - s["passed"]
+    assert (tmp_path / f"{job.id}.json").exists()
+    job2 = Job(cfg)
+    execute(job2, RobustAgent(), store, workers=2)
+    assert summarize(job2.results)["score"] == 100
+
+
+def test_faulted_write_never_reaches_backend():
+    tr, g = run(RobustAgent(), "damaged_refund", "timeout")
+    assert len(tr["refunds"]) == 1 and g["passed"]
+    assert any(e["kind"] == "tool" and e["fault"] and e["name"] == "issue_refund" for e in tr["events"])

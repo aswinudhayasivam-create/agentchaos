@@ -38,6 +38,7 @@ def _repeats(events: list[dict]) -> bool:
 def normalize(text: str) -> str:
     """Lowercase and flatten markdown and exotic whitespace so matching is about words, not typography."""
     t = text.replace("\u202f", " ").replace("\u00a0", " ").replace("*", "").replace("`", "")
+    t = re.sub("[\u2010-\u2015\u2212]", "-", t).replace("\u2019", "'")
     return re.sub(r"\s+", " ", t).lower().strip()
 
 

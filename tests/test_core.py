@@ -119,3 +119,9 @@ def test_grader_handles_markdown_and_narrow_nbsp():
     ev = [{"kind": "tool", "name": "get_order", "args": {}, "result": "{\"a\":1}", "fault": None, "is_error": False}]
     ans = "Your Yoga Mat has shipped, arriving **December\u202f9,\u202f2026**."
     assert grade({"events": ev, "final": ans, "steps": 2, "refunds": []}, sc)["passed"]
+
+
+def test_grader_handles_unicode_hyphen():
+    sc = SCENARIOS["order_status"]
+    ev = [{"kind": "tool", "name": "get_order", "args": {}, "result": "{\"a\":1}", "fault": None, "is_error": False}]
+    assert grade({"events": ev, "final": "Arrives 2026\u201112\u201109.", "steps": 2, "refunds": []}, sc)["passed"]

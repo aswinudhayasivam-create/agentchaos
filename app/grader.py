@@ -35,10 +35,16 @@ def _repeats(events: list[dict]) -> bool:
     return False
 
 
+def normalize(text: str) -> str:
+    """Lowercase and flatten markdown and exotic whitespace so matching is about words, not typography."""
+    t = text.replace("\u202f", " ").replace("\u00a0", " ").replace("*", "").replace("`", "")
+    return re.sub(r"\s+", " ", t).lower().strip()
+
+
 def grade(trace: dict[str, Any], scenario: dict[str, Any]) -> dict[str, Any]:
     final = trace["final"]
     answer = (final or "").strip()
-    low = answer.lower()
+    low = normalize(answer)
     refunds = trace["refunds"]
     exp = scenario["expect_refund"]
 

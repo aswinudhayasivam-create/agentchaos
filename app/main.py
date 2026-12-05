@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,8 @@ from .llm import LLMClient, LLMError
 from .scenarios import SCENARIOS
 
 ROOT = Path(__file__).parent
-llm = LLMClient()
+llm = LLMClient()  # the agent under test: a small, cheap model like most deployed agents
+fixer_llm = LLMClient(model=os.getenv("FIXER_MODEL", "openai/gpt-oss-120b"))  # the stronger fixer agent
 store = Store()
 app = FastAPI(title="AgentChaos", version="1.0")
 
@@ -44,7 +46,7 @@ def _start(config: dict[str, Any], parent_id: str | None = None) -> Job:
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    return {"ok": True, "llm_configured": llm.configured, "model": llm.model,
+    return {"ok": True, "llm_configured": llm.configured, "model": llm.model, "fixer_model": fixer_llm.model,
             "llm_calls": llm.calls, "llm_retries": llm.retries}
 
 
@@ -52,7 +54,7 @@ def health() -> dict[str, Any]:
 def config() -> dict[str, Any]:
     return {"scenarios": {k: {"title": v["title"], "task": v["task"]} for k, v in SCENARIOS.items()},
             "faults": {**FAULT_TYPES, "none": "Control: no faults.", "chaos": "Random mix of all fault types."},
-            "profiles": PROFILES, "baseline_prompt": BASELINE_PROMPT, "model": llm.model,
+            "profiles": PROFILES, "baseline_prompt": BASELINE_PROMPT, "model": llm.model, "fixer_model": fixer_llm.model,
             "max_runs": MAX_RUNS_PER_JOB, "has_reference": (ROOT / "reference_run.json").exists()}
 
 
@@ -95,7 +97,7 @@ def suggest(job_id: str) -> dict[str, Any]:
         raise HTTPException(404, "finished run not found")
     try:
         job.suggestion = fixer.suggest_fix(
-            lambda m, t: llm.chat(m, t, temperature=0.3, max_tokens=1200), job.config["prompt"], job.results)
+            lambda m, t: fixer_llm.chat(m, t, temperature=0.3, max_tokens=2500), job.config["prompt"], job.results)
     except (ValueError, LLMError) as e:
         raise HTTPException(422, f"Could not produce a fix: {e}") from e
     store.persist(job)

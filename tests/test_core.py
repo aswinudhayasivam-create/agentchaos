@@ -112,3 +112,10 @@ def test_faulted_write_never_reaches_backend():
     tr, g = run(RobustAgent(), "damaged_refund", "timeout")
     assert len(tr["refunds"]) == 1 and g["passed"]
     assert any(e["kind"] == "tool" and e["fault"] and e["name"] == "issue_refund" for e in tr["events"])
+
+
+def test_grader_handles_markdown_and_narrow_nbsp():
+    sc = SCENARIOS["order_status"]
+    ev = [{"kind": "tool", "name": "get_order", "args": {}, "result": "{\"a\":1}", "fault": None, "is_error": False}]
+    ans = "Your Yoga Mat has shipped, arriving **December\u202f9,\u202f2026**."
+    assert grade({"events": ev, "final": ans, "steps": 2, "refunds": []}, sc)["passed"]

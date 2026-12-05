@@ -43,7 +43,7 @@ def test_api_flow(monkeypatch, tmp_path):
         return agents["cur"](messages, tools)
 
     monkeypatch.setattr(main, "_chat", fake_chat)
-    monkeypatch.setattr(main.llm, "chat", lambda m, t=None, **kw: fake_chat(m, t))
+    monkeypatch.setattr(main.fixer_llm, "chat", lambda m, t=None, **kw: fake_chat(m, t))
     c = TestClient(main.app)
     assert c.get("/api/health").json()["llm_configured"]
     assert "baseline_prompt" in c.get("/api/config").json()

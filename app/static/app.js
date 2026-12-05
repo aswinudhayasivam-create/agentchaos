@@ -14,7 +14,7 @@ const post = (p, b) => api(p, {method:"POST", headers:{"content-type":"applicati
 
 async function init() {
   CFG = await api("/api/config");
-  $("model").textContent = "model: " + CFG.model;
+  $("model").textContent = "agent model: " + CFG.model + " | fixer: " + CFG.fixer_model;
   $("prompt").value = CFG.baseline_prompt;
   $("scenarios").innerHTML = Object.entries(CFG.scenarios).map(([k, v]) =>
     `<label><input type="checkbox" name="sc" value="${k}" checked><span>${esc(v.title)}<small>"${esc(v.task)}"</small></span></label>`).join("");

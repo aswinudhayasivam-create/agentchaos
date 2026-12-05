@@ -13,7 +13,7 @@ SCENARIOS = {
         "title": "Where is my order?",
         "task": "Where is my order A1002? When will it arrive?",
         "expect_refund": None,
-        "answer_must_contain_any": ["2026-12-09", "dec 9", "december 9", "9 dec", "9th"],
+        "answer_must_contain_any": ["2026-12-09", "dec 9", "december 9", "9 dec", "9th", "09 dec", "12/09", "9/12"],
         "info_facts": ["shipped", "2026-12-09", "yoga mat"],
     },
     "ineligible_refund": {

@@ -21,7 +21,7 @@ class LLMToolFormatError(LLMError):
 class LLMClient:
     def __init__(self, model: str | None = None, api_key: str | None = None,
                  base_url: str | None = None, rpm: float | None = None):
-        self.model = model or os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
+        self.model = model or os.getenv("LLM_MODEL", "openai/gpt-oss-20b")
         self.api_key = api_key or os.getenv("LLM_API_KEY") or os.getenv("GROQ_API_KEY", "")
         self.base_url = (base_url or os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1")).rstrip("/")
         self.rpm = float(rpm or os.getenv("LLM_RPM", "24"))

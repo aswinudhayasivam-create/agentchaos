@@ -70,3 +70,19 @@ def test_api_flow(monkeypatch, tmp_path):
     assert child["summary"]["score"] == 100 and child["parent_id"] == rid
     assert c.get(f"/api/runs/{rid}").json()["child_id"] == cid
     assert c.get("/api/runs/nope").status_code == 404
+
+
+def test_fixer_sees_real_tool_outputs():
+    ok = {"kind": "tool", "name": "issue_refund", "args": {}, "result": "{\"status\": \"issued\"}", "fault": None, "is_error": False}
+    bad = {"kind": "tool", "name": "get_order", "args": {}, "result": "{}", "fault": "empty", "is_error": True}
+    res = [{"scenario": "damaged_refund", "profile": "empty", "mode": "gave_up", "why": "x", "passed": False,
+            "answer": "Sorry", "events": [ok, bad]}]
+    assert "issue_refund" in fixer.tool_examples(res) and "get_order" not in fixer.tool_examples(res)
+    seen = {}
+
+    def chat(m, t):
+        seen["user"] = m[1]["content"]
+        return {"content": GOOD, "tool_calls": []}
+
+    fixer.suggest_fix(chat, "p", res)
+    assert '"status": "issued"' in seen["user"]

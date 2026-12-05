@@ -61,6 +61,7 @@ async function poll(id, which) {
     const job = await api("/api/runs/" + id);
     if (which === "A") { jobA = job; $("res-a").classList.remove("hidden"); board(job, "out-a", null); }
     else { jobB = job; $("cmp").classList.remove("hidden"); board(job, "out-b", jobA?.summary); compare(); }
+    if (which === "B" && job.status === "done") $("again").classList.remove("hidden");
     if (job.status === "done" || job.status === "error") return job;
     await new Promise(r => setTimeout(r, 1500));
   }
@@ -125,6 +126,12 @@ function replay(r) {
   h += `<div class="verdict ${r.passed ? "pass" : "fail"}">${r.passed ? "PASS" : "FAIL: " + (MODE[r.mode] || "provider error")}. ${esc(r.why || r.infra_error)}</div>`;
   $("timeline").innerHTML = h; $("replay").scrollIntoView({behavior:"smooth"});
 }
+$("btn-again").onclick = () => {  // next round: the patched run becomes the new baseline
+  jobA = jobB; jobB = null; cache = {}; $("again").classList.add("hidden"); $("cmp").classList.add("hidden");
+  $("title-a").textContent = "Next round: results of the patched prompt";
+  board(jobA, "out-a", null); $("fix-out").innerHTML = ""; $("btn-fix").disabled = false; $("btn-fix").classList.remove("hidden");
+  $("fix-box").classList.remove("hidden"); $("res-a").scrollIntoView({behavior:"smooth"});
+};
 $("close-replay").onclick = () => $("replay").classList.add("hidden");
 
 $("btn-ref").onclick = async () => {

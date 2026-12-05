@@ -13,7 +13,9 @@ FIXER_SYSTEM = (
     "handles tool failures correctly. Rules: write general reliability policy (verify tool output, "
     "retry transient errors a limited number of times, never claim an action succeeded without a "
     "confirming tool result, never state facts a tool did not return, stop and tell the customer "
-    "honestly if the tool stays broken). Do NOT mention specific order IDs, amounts or test "
+    "honestly if the tool stays broken). Only refer to tool output fields and values that appear in "
+    "the real examples you are given. If the failed runs include clean runs with no injected fault, your "
+    "previous patch broke normal behaviour: fix that first. Do NOT mention specific order IDs, amounts or test "
     "scenarios. Keep the original role and tone. Reply in exactly this format:\n"
     "DIAGNOSIS:\n- <pattern 1>\n- <pattern 2>\n(2 to 4 bullets)\n"
     "PATCHED_PROMPT:\n<the full new system prompt>"
@@ -42,6 +44,16 @@ def digest(results: list[dict[str, Any]], limit: int = 6) -> str:
     return "\n\n".join(blocks)
 
 
+def tool_examples(results: list[dict[str, Any]]) -> str:
+    """One real, successful output per tool, so the fixer cannot invent fields or status values."""
+    seen: dict[str, str] = {}
+    for r in results:
+        for e in r.get("events", []):
+            if e["kind"] == "tool" and not e["is_error"] and e["name"] not in seen:
+                seen[e["name"]] = e["result"][:200]
+    return "\n".join(f"  {name} -> {out}" for name, out in seen.items())
+
+
 def parse(text: str) -> dict[str, Any]:
     m = re.search(r"DIAGNOSIS:\s*(.*?)\s*PATCHED_PROMPT:\s*(.+)", text, re.S | re.I)
     if not m:
@@ -59,7 +71,9 @@ def suggest_fix(chat: Callable, prompt: str, results: list[dict[str, Any]]) -> d
         raise ValueError("no failed runs to learn from")
     summary = ", ".join(f"{m}: {sum(1 for r in results if r['mode'] == m)}" for m in FAILURE_MODES
                         if any(r["mode"] == m for r in results))
-    user = (f"CURRENT SYSTEM PROMPT:\n{prompt}\n\nFAILURE COUNTS: {summary}\n\nFAILED RUNS:\n{failures}")
+    user = (f"CURRENT SYSTEM PROMPT:\n{prompt}\n\nFAILURE COUNTS: {summary}\n\n"
+            f"REAL SUCCESSFUL TOOL OUTPUTS (only these fields and values exist; do not invent others):\n"
+            f"{tool_examples(results)}\n\nFAILED RUNS:\n{failures}")
     last = ""
     for _ in range(2):
         resp = chat([{"role": "system", "content": FIXER_SYSTEM}, {"role": "user", "content": user}], None)

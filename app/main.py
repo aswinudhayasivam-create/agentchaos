@@ -47,6 +47,12 @@ def _allow(ip: str) -> bool:
         return True
 
 
+def _ip(request: Request) -> str:
+    """Client IP behind Render's proxy (first X-Forwarded-For entry)."""
+    fwd = request.headers.get("x-forwarded-for", "")
+    return fwd.split(",")[0].strip() or (request.client.host if request.client else "local")
+
+
 def _start(config: dict[str, Any], parent_id: str | None = None, ip: str = "local") -> Job:
     if not llm.configured:
         raise HTTPException(503, "Server has no LLM key configured.")
@@ -79,7 +85,7 @@ def config() -> dict[str, Any]:
 
 @app.post("/api/runs")
 def create_run(request: Request, body: dict[str, Any] = Body(default_factory=dict)) -> dict[str, Any]:
-    return {"id": _start(body, ip=request.client.host if request.client else "local").id}
+    return {"id": _start(body, ip=_ip(request)).id}
 
 
 @app.get("/api/runs/{job_id}")
@@ -129,7 +135,7 @@ def retest(job_id: str, request: Request) -> dict[str, Any]:
     if not job or not job.suggestion:
         raise HTTPException(404, "run with a suggested fix not found")
     cfg = {**job.config, "prompt": job.suggestion["new_prompt"], "label": "patched"}
-    child = _start(cfg, parent_id=job.id, ip=request.client.host if request.client else "local")
+    child = _start(cfg, parent_id=job.id, ip=_ip(request))
     job.child_id = child.id
     return {"id": child.id}
 

@@ -4,7 +4,7 @@
 
 Live demo: https://agentchaos-pqex.onrender.com (free Render instance, may take about 50 seconds to wake up). Click **Load recorded example** to see a real recorded run instantly: https://agentchaos-pqex.onrender.com/?ref=1
 
-Built for the Zyrelyx Global AI Hackathon, December 2026.
+Built December 2026.
 
 ## Why
 

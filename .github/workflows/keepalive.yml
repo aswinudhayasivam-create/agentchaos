@@ -1,0 +1,16 @@
+# Keeps the free Render instance warm so a judge does not wait ~50s for a cold start.
+# Note: GitHub only runs a scheduled workflow from the default branch, and it pauses
+# schedules after 60 days of repo inactivity. Dispatch it by hand from any branch.
+name: keepalive
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the demo
+        run: curl -fsS --max-time 60 https://agentchaos-pqex.onrender.com/api/health

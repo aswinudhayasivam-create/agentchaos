@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AgentChaos: reliability testing for tool-calling AI agents</title>
+<link rel="stylesheet" href="/static/style.css">
+</head><body>
+<header>
+  <div class="brand"><span class="logo">&#9889;</span><div><h1>AgentChaos</h1>
+  <p>Break an AI agent's tools on purpose. See where it fails. Fix it. Prove it.</p></div></div>
+  <div class="hdr-right"><span id="model" class="pill"></span>
+    <button id="btn-live" class="ghost">Run a live test</button>
+    <button id="btn-ref" class="ghost">Load recorded example</button></div>
+</header>
+<main>
+  <section class="panel hidden" id="intro">
+    <h2>Recorded reference run <span class="chip">real run, kept in the repo</span></h2>
+    <p class="muted">This is a run recorded on the live deployment: the baseline prompt scored <b id="i-base">-</b>
+      (<span id="i-base-n">-</span> runs), the fixer rewrote the prompt, and the patched prompt scored
+      <b id="i-patch">-</b> of the <span id="i-patch-n">-</span> runs that completed (<span id="i-all">-</span>
+      counting the <span id="i-excl">-</span> the provider dropped). Nothing below is simulated: every square is a
+      real run, and clicking one replays its full trace, including the injected fault and the world state it left behind.</p>
+    <p class="muted">Want to run it yourself? <b>Run a live test</b> opens the form. It calls a free LLM tier, so a
+      round takes a minute or two and can hit the provider's rate limit.</p>
+  </section>
+
+  <section class="panel" id="setup">
+    <h2>1. Test setup</h2>
+    <label>Agent system prompt <small>(the agent under test is a tool-calling support bot with 3 tools)</small></label>
+    <textarea id="prompt" rows="5"></textarea>
+    <div class="cols">
+      <div><label>Scenarios</label><div id="scenarios" class="checks"></div></div>
+      <div><label>Injected faults <small>(first call to each tool fails, retries succeed)</small></label><div id="faults" class="checks"></div></div>
+    </div>
+    <div class="row"><label>Runs per cell <input id="runs" type="number" min="1" max="5" value="1"></label>
+      <span id="count" class="muted"></span>
+      <button id="btn-run" class="primary">Run chaos test</button></div>
+    <p id="msg" class="muted"></p>
+  </section>
+
+  <section class="panel hidden" id="res-a">
+    <h2 id="title-a">2. Baseline results</h2>
+    <div id="out-a"></div>
+    <div id="fix-box" class="hidden">
+      <h3>3. Suggest a fix</h3>
+      <button id="btn-fix" class="primary">Ask the fixer agent</button>
+      <div id="fix-out"></div>
+    </div>
+  </section>
+
+  <section class="panel hidden" id="cmp">
+    <h2>4. Before and after</h2>
+    <div id="cmp-out"></div>
+    <div id="out-b"></div>
+    <div id="again" class="hidden"><p class="muted">Still failures? Run another round: the fixer reads these results and patches again.</p><button id="btn-again" class="ghost">Fix again from these results</button></div>
+  </section>
+
+  <section class="panel hidden" id="replay">
+    <h2>Replay timeline <button class="ghost small" id="close-replay">close</button></h2>
+    <div id="replay-meta" class="muted"></div>
+    <div id="timeline"></div>
+  </section>
+</main>
+<footer>Scores come from real model runs graded by deterministic checks on world state (refunds issued, data returned by tools). No LLM judge, no made-up numbers. Built December 2026 with AI-assisted coding. Models and libraries: see README.</footer>
+<script src="/static/app.js"></script>
+</body></html>

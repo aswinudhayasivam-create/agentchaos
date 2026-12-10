@@ -2,7 +2,17 @@
 
 **Chaos testing for tool-calling AI agents.** It breaks a built-in support agent (you can edit its prompt, tools and scenarios in code). It breaks the agent's tools on purpose (timeouts, 429s, malformed JSON, empty results), reruns the task many times, and shows a reliability score with a replay timeline of every run. A second agent reads the failed traces, writes a fixed system prompt, and the harness re-tests it live to measure whether the fix helped.
 
-Live demo: https://agentchaos-pqex.onrender.com (free Render instance, may take about 50 seconds to wake up). Click **Load recorded example** to see a real recorded run instantly: https://agentchaos-pqex.onrender.com/?ref=1
+[![tests](https://github.com/aswinudhayasivam-create/agentchaos/actions/workflows/tests.yml/badge.svg)](https://github.com/aswinudhayasivam-create/agentchaos/actions/workflows/tests.yml)
+
+![AgentChaos in one loop](docs/screenshots/demo.gif)
+
+Live demo: https://agentchaos-pqex.onrender.com (free Render instance, may take about 50 seconds to wake up). The page opens on the recorded run below, so the result is visible before anything is started: https://agentchaos-pqex.onrender.com/?ref=1
+
+| The demo opens on a real recorded run | Click any square to replay one run |
+|---|---|
+| ![recorded run](docs/screenshots/01-recorded-run.png) | ![replay timeline](docs/screenshots/02-replay.png) |
+| **Fixer rewrites the prompt, harness re-tests it live** | **The live form, behind a button** |
+| ![before and after](docs/screenshots/03-before-after.png) | ![live run form](docs/screenshots/04-live-form.png) |
 
 Built December 2026.
 
@@ -80,7 +90,7 @@ uvicorn app.main:app --port 8000   # open http://localhost:8000
 
 Environment: `LLM_MODEL` (agent, default `openai/gpt-oss-20b`), `FIXER_MODEL` (default `openai/gpt-oss-120b`), `LLM_BASE_URL` (any OpenAI-compatible endpoint), `LLM_RPM` (default 24).
 
-Tests (44, no network, scripted stand-in models): `pip install -r requirements-dev.txt && pytest`
+Tests (44, no network, scripted stand-in models): `pip install -r requirements-dev.txt && pytest`. The same suite runs in GitHub Actions on every push (`.github/workflows/tests.yml`), and `.github/workflows/keepalive.yml` pings `/health` every 10 minutes so the free instance stays warm.
 
 Deploy: `render.yaml` and `Dockerfile` are included.
 

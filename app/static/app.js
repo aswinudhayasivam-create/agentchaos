@@ -14,10 +14,10 @@ const post = (p, b) => api(p, {method:"POST", headers:{"content-type":"applicati
 
 async function init() {
   CFG = await api("/api/config");
-  $("model").textContent = "agent model: " + CFG.model + " | fixer: " + CFG.fixer_model;
+  $("model").textContent = CFG.model + " \u00b7 fixer " + CFG.fixer_model;
   $("prompt").value = CFG.baseline_prompt;
   $("scenarios").innerHTML = Object.entries(CFG.scenarios).map(([k, v]) =>
-    `<label><input type="checkbox" name="sc" value="${k}" checked><span>${esc(v.title)}<small>"${esc(v.task)}"</small></span></label>`).join("");
+    `<label><input type="checkbox" name="sc" value="${k}" checked><span>${esc(v.title)}${v.held_out ? ' <span class="chip small">held out from fixer</span>' : ''}<small>"${esc(v.task)}"</small></span></label>`).join("");
   $("faults").innerHTML = CFG.profiles.filter(p => p !== "none").map(p =>
     `<label><input type="checkbox" name="ft" value="${p}" ${["timeout", "malformed_json", "empty"].includes(p) ? "checked" : ""}><span>${p}<small>${esc(CFG.faults[p])}</small></span></label>`).join("");
   document.querySelectorAll("#setup input").forEach(i => i.addEventListener("input", count));
@@ -44,12 +44,16 @@ function board(job, target, other) {
   let h = `<div class="score-wrap"><div class="score" style="border-color:${col(s.score)}"><b style="color:${col(s.score)}">${s.score ?? "-"}</b>
     <span>reliability score<br>${s.passed}/${s.valid} runs passed</span></div><div>`;
   if (running) h += `<p class="muted">Running ${job.done}/${job.total} (free LLM tier, rate limited, about a minute or two)...</p>`;
+  if (job.note) h += `<p class="muted">${esc(job.note)}</p>`;
   if (job.status === "error") h += `<p style="color:var(--bad)">Run failed: ${esc(job.error)}</p>`;
   h += bars(s, other);
   if (s.clean_rate != null && s.fault_rate != null)
     h += `<p class="muted">Clean runs ${s.clean_rate}% vs faulted runs ${s.fault_rate}%: resilience gap ${s.clean_rate - s.fault_rate} points.</p>`;
+  if (s.in_dist && s.held_out)
+    h += `<p class="muted">In-distribution ${s.in_dist.rate}% (${s.in_dist.passed}/${s.in_dist.n}) vs held-out scenario ${s.held_out.rate}% (${s.held_out.passed}/${s.held_out.n}). The fixer never sees the held-out scenario.</p>`;
   h += `</div></div><div class="chips">` + Object.entries(s.modes).filter(([, n]) => n).map(([m, n]) => `<span class="chip bad">${MODE[m]}: ${n}</span>`).join("")
-    + (s.infra_errors ? `<span class="chip">${s.infra_errors} excluded (LLM provider errors)</span>` : "") + `</div>`;
+    + (s.infra_errors ? `<span class="chip">${s.infra_errors} excluded (LLM provider errors)</span>` : "")
+    + (s.infra_retried ? `<span class="chip">${s.infra_retried} re-run after provider errors</span>` : "") + `</div>`;
   h += `<div class="legend">Every square is one real run. Click one to replay it.</div><div class="grid">` +
     job.results.map(r => `<div class="cell ${r.infra_error ? "infra" : r.passed ? "pass" : "fail"}" data-job="${job.id}" data-idx="${r.idx}"
       title="${esc(CFG.scenarios[r.scenario].title)} | ${r.profile} | ${r.passed ? "passed" : r.infra_error ? "provider error" : MODE[r.mode]}"></div>`).join("") + `</div>`;
@@ -74,10 +78,33 @@ function compare() {
     <p class="muted">Faint bars below show the baseline. The patched prompt was tested on the same scenarios and fault types (run counts can differ when provider rate limits excluded runs).</p>`;
 }
 
+async function loadReference() {
+  const ref = await api("/api/reference");
+  jobA = ref.baseline; jobB = ref.patched; cache = {};
+  const bs = jobA.summary, ps = jobB.summary;  // read the numbers off the recorded file, never hardcode them
+  $("i-base").textContent = bs.score + "%";
+  $("i-base-n").textContent = `${bs.passed} of ${bs.valid}`;
+  $("i-patch").textContent = ps.score + "%";
+  $("i-patch-n").textContent = ps.valid;
+  $("i-excl").textContent = ps.infra_errors;
+  $("i-all").textContent = ps.infra_errors ? Math.round(100 * ps.passed / (ps.valid + ps.infra_errors)) + "%" : "no runs lost";
+  $("title-a").textContent = "2. Baseline results (recorded live run)";
+  $("res-a").classList.remove("hidden"); board(jobA, "out-a", null);
+  $("fix-box").classList.remove("hidden"); $("btn-fix").classList.add("hidden"); showFix(jobA.suggestion, false);
+  $("cmp").classList.remove("hidden"); board(jobB, "out-b", jobA.summary); compare();
+  $("intro").classList.remove("hidden");
+  $("setup").classList.add("hidden");
+  return ref;
+}
+
+$("btn-live").onclick = () => {
+  $("setup").classList.remove("hidden");
+  $("setup").scrollIntoView({behavior:"smooth"});
+};
 $("btn-run").onclick = async () => {
   $("btn-run").disabled = true; $("msg").textContent = ""; jobB = null; cache = {};
   $("title-a").textContent = "2. Baseline results"; $("btn-fix").classList.remove("hidden"); $("btn-fix").disabled = false;
-  ["fix-box", "cmp", "replay"].forEach(i => $(i).classList.add("hidden")); $("fix-out").innerHTML = "";
+  ["fix-box", "cmp", "replay", "intro"].forEach(i => $(i).classList.add("hidden")); $("fix-out").innerHTML = "";
   try {
     const { id } = await post("/api/runs", { prompt: $("prompt").value, scenarios: picked("sc"), faults: picked("ft"), runs_per_cell: +$("runs").value, label: "baseline" });
     const job = await poll(id, "A");
@@ -113,6 +140,7 @@ document.addEventListener("click", async ev => {
   replay(r);
 });
 function replay(r) {
+  if (!r) return;
   $("replay").classList.remove("hidden");
   $("replay-meta").textContent = `${CFG.scenarios[r.scenario].title} | fault profile: ${r.profile} | ${r.steps} step(s)`;
   let h = "";
@@ -134,22 +162,13 @@ $("btn-again").onclick = () => {  // next round: the patched run becomes the new
   $("fix-box").classList.remove("hidden"); $("res-a").scrollIntoView({behavior:"smooth"});
 };
 $("close-replay").onclick = () => $("replay").classList.add("hidden");
+$("btn-ref").onclick = () => loadReference().then(() => $("res-a").scrollIntoView({behavior:"smooth"}))
+  .catch(e => { $("msg").textContent = e.message; });
 
-$("btn-ref").onclick = async () => {
-  try {
-    const ref = await api("/api/reference");
-    jobA = ref.baseline; jobB = ref.patched; cache = {};
-    $("title-a").textContent = "2. Baseline results (recorded live run)";
-    $("res-a").classList.remove("hidden"); board(jobA, "out-a", null);
-    $("fix-box").classList.remove("hidden"); $("btn-fix").classList.add("hidden"); showFix(jobA.suggestion, false);
-    $("cmp").classList.remove("hidden"); board(jobB, "out-b", jobA.summary); compare();
-    $("res-a").scrollIntoView({behavior:"smooth"});
-  } catch (e) { $("msg").textContent = e.message; }
-};
 const qs = new URLSearchParams(location.search);
 init().then(async () => {
-  if (!qs.get("ref")) return;
-  await $("btn-ref").onclick();
+  // The recorded run is the landing view: a judge sees the result before any form.
+  if (!qs.get("live") && CFG.has_reference) await loadReference();
   const rp = qs.get("replay");  // e.g. replay=a-7 or b-3: open one recorded run's timeline
   if (rp) { const [w, i] = rp.split("-"); const j = w === "a" ? jobA : jobB; replay(j.results.find(r => r.idx == i)); }
 }).catch(e => $("msg").textContent = e.message);

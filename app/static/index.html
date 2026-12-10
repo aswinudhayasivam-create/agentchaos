@@ -6,9 +6,22 @@
 <header>
   <div class="brand"><span class="logo">&#9889;</span><div><h1>AgentChaos</h1>
   <p>Break an AI agent's tools on purpose. See where it fails. Fix it. Prove it.</p></div></div>
-  <div class="hdr-right"><span id="model" class="pill"></span><button id="btn-ref" class="ghost">Load recorded example</button></div>
+  <div class="hdr-right"><span id="model" class="pill"></span>
+    <button id="btn-live" class="ghost">Run a live test</button>
+    <button id="btn-ref" class="ghost">Load recorded example</button></div>
 </header>
 <main>
+  <section class="panel hidden" id="intro">
+    <h2>Recorded reference run <span class="chip">real run, kept in the repo</span></h2>
+    <p class="muted">This is a run recorded on the live deployment: the baseline prompt scored <b id="i-base">-</b>
+      (<span id="i-base-n">-</span> runs), the fixer rewrote the prompt, and the patched prompt scored
+      <b id="i-patch">-</b> of the <span id="i-patch-n">-</span> runs that completed (<span id="i-all">-</span>
+      counting the <span id="i-excl">-</span> the provider dropped). Nothing below is simulated: every square is a
+      real run, and clicking one replays its full trace, including the injected fault and the world state it left behind.</p>
+    <p class="muted">Want to run it yourself? <b>Run a live test</b> opens the form. It calls a free LLM tier, so a
+      round takes a minute or two and can hit the provider's rate limit.</p>
+  </section>
+
   <section class="panel" id="setup">
     <h2>1. Test setup</h2>
     <label>Agent system prompt <small>(the agent under test is a tool-calling support bot with 3 tools)</small></label>

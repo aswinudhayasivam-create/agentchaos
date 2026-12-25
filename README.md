@@ -1,6 +1,6 @@
 # AgentChaos
 
-**Chaos testing for tool-calling AI agents.** It breaks a built-in support agent (you can edit its prompt, tools and scenarios in code). It breaks the agent's tools on purpose (timeouts, 429s, malformed JSON, empty results), reruns the task many times, and shows a reliability score with a replay timeline of every run. A second agent reads the failed traces, writes a fixed system prompt, and the harness re-tests it live to measure whether the fix helped.
+**Chaos testing for tool-calling AI agents.** It breaks a built-in agent in one of two domains, an online store's support bot or a restaurant's booking assistant (you can edit the prompt, and the scenarios and tools live in code). It breaks the agent's tools on purpose (timeouts, 429s, malformed JSON, empty results), reruns the task many times, and shows a reliability score with a replay timeline of every run. A second agent reads the failed traces, writes a fixed system prompt, and the harness re-tests it live to measure whether the fix helped.
 
 [![tests](https://github.com/aswinudhayasivam-create/agentchaos/actions/workflows/tests.yml/badge.svg)](https://github.com/aswinudhayasivam-create/agentchaos/actions/workflows/tests.yml)
 
@@ -80,6 +80,17 @@ Honest notes:
 - **Fixer guardrails:** it must reply in a fixed format, cannot mention test order IDs (anti-overfitting check), and sees real tool outputs only.
 - **Rate limits and errors:** the LLM client paces requests and retries on 429 and 5xx. Runs that fail because of the provider are excluded, not scored.
 
+## Two domains
+
+The same harness runs two different worlds, and the domain is chosen in the form:
+
+| Domain | Tools | What a run has to get right |
+|---|---|---|
+| Online store support | `get_order`, `check_refund_eligibility`, `issue_refund` | Refund the right order for the right amount, or refuse outside the 30-day policy, without ever claiming a refund that was not issued |
+| Restaurant bookings | `check_availability`, `get_policy`, `book_table` | Book the requested slot only when it is free and the party is within the maximum, and say so plainly when it is not |
+
+Each domain carries its own scenarios, tool schemas, world state and grader (`app/scenarios.py` and `app/grader.py` for support, `app/booking.py` for bookings). What is shared is the part that matters for the method: the same fault injector, the same per-cell seeding so baseline and patched runs meet identical faults, the same deterministic grading against world state, and the same replay timeline. Adding a third domain means writing a world with real tool logic and a grader that reads its effects; the harness, the fixer and the UI do not change.
+
 ## Run it
 
 ```bash
@@ -90,7 +101,7 @@ uvicorn app.main:app --port 8000   # open http://localhost:8000
 
 Environment: `LLM_MODEL` (agent, default `openai/gpt-oss-20b`), `FIXER_MODEL` (default `openai/gpt-oss-120b`), `LLM_BASE_URL` (any OpenAI-compatible endpoint), `LLM_RPM` (default 24).
 
-Tests (44, no network, scripted stand-in models): `pip install -r requirements-dev.txt && pytest`. The same suite runs in GitHub Actions on every push (`.github/workflows/tests.yml`), and `.github/workflows/keepalive.yml` pings `/health` every 10 minutes so the free instance stays warm.
+Tests (54, no network, scripted stand-in models): `pip install -r requirements-dev.txt && pytest`. The same suite runs in GitHub Actions on every push (`.github/workflows/tests.yml`), and `.github/workflows/keepalive.yml` pings `/health` every 10 minutes so the free instance stays warm.
 
 Deploy: `render.yaml` and `Dockerfile` are included.
 

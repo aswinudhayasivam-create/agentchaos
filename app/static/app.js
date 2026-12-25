@@ -15,14 +15,28 @@ const post = (p, b) => api(p, {method:"POST", headers:{"content-type":"applicati
 async function init() {
   CFG = await api("/api/config");
   $("model").textContent = CFG.model + " \u00b7 fixer " + CFG.fixer_model;
-  $("prompt").value = CFG.baseline_prompt;
-  $("scenarios").innerHTML = Object.entries(CFG.scenarios).map(([k, v]) =>
-    `<label><input type="checkbox" name="sc" value="${k}" checked><span>${esc(v.title)}${v.held_out ? ' <span class="chip small">held out from fixer</span>' : ''}<small>"${esc(v.task)}"</small></span></label>`).join("");
+  $("domain").innerHTML = Object.entries(CFG.domains).map(([k, v]) =>
+    `<option value="${k}"${k === CFG.domain ? " selected" : ""}>${esc(v.title)}</option>`).join("");
+  $("domain").onchange = () => applyDomain($("domain").value);
+  applyDomain(CFG.domain);
   $("faults").innerHTML = CFG.profiles.filter(p => p !== "none").map(p =>
     `<label><input type="checkbox" name="ft" value="${p}" ${["timeout", "malformed_json", "empty"].includes(p) ? "checked" : ""}><span>${p}<small>${esc(CFG.faults[p])}</small></span></label>`).join("");
   document.querySelectorAll("#setup input").forEach(i => i.addEventListener("input", count));
   count();
   if (!CFG.has_reference) $("btn-ref").classList.add("hidden");
+}
+function applyDomain(key) {
+  const d = CFG.domains[key];
+  if (!d) return;
+  CFG.scenarios = d.scenarios;
+  CFG.baseline_prompt = d.baseline_prompt;
+  $("dblurb").textContent = d.blurb;
+  $("ptools").textContent = "(" + d.tools.join(", ") + ")";
+  $("prompt").value = d.baseline_prompt;
+  $("scenarios").innerHTML = Object.entries(d.scenarios).map(([k, v]) =>
+    `<label><input type="checkbox" name="sc" value="${k}" checked><span>${esc(v.title)}${v.held_out ? ' <span class="chip small">held out from fixer</span>' : ''}<small>"${esc(v.task)}"</small></span></label>`).join("");
+  document.querySelectorAll("#setup input").forEach(i => i.addEventListener("input", count));
+  count();
 }
 const picked = n => [...document.querySelectorAll(`input[name=${n}]:checked`)].map(i => i.value);
 function count() {
@@ -106,7 +120,7 @@ $("btn-run").onclick = async () => {
   $("title-a").textContent = "2. Baseline results"; $("btn-fix").classList.remove("hidden"); $("btn-fix").disabled = false;
   ["fix-box", "cmp", "replay", "intro"].forEach(i => $(i).classList.add("hidden")); $("fix-out").innerHTML = "";
   try {
-    const { id } = await post("/api/runs", { prompt: $("prompt").value, scenarios: picked("sc"), faults: picked("ft"), runs_per_cell: +$("runs").value, label: "baseline" });
+    const { id } = await post("/api/runs", { domain: $("domain").value, prompt: $("prompt").value, scenarios: picked("sc"), faults: picked("ft"), runs_per_cell: +$("runs").value, label: "baseline" });
     const job = await poll(id, "A");
     if (job.status === "done") $("fix-box").classList.remove("hidden");
   } catch (e) { $("msg").textContent = e.message; }

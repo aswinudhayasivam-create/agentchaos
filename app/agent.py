@@ -30,8 +30,10 @@ def is_error_result(text: str) -> bool:
     return (not data) or (isinstance(data, dict) and "error" in data)
 
 
-def run_agent(chat: ChatFn, system_prompt: str, task: str, injector: FaultInjector) -> dict[str, Any]:
-    world = World()
+def run_agent(chat: ChatFn, system_prompt: str, task: str, injector: FaultInjector, domain=None) -> dict[str, Any]:
+    world_cls = domain.world if domain is not None else World
+    schemas = domain.tool_schemas if domain is not None else TOOL_SCHEMAS
+    world = world_cls()
     messages: list[dict] = [{"role": "system", "content": system_prompt}, {"role": "user", "content": task}]
     events: list[dict] = [{"kind": "user", "text": task}]
     final: str | None = None
@@ -40,7 +42,7 @@ def run_agent(chat: ChatFn, system_prompt: str, task: str, injector: FaultInject
         resp = None
         for attempt in range(3):
             try:
-                resp = chat(messages, TOOL_SCHEMAS)
+                resp = chat(messages, schemas)
                 break
             except LLMToolFormatError:
                 if attempt == 2:
@@ -65,7 +67,7 @@ def run_agent(chat: ChatFn, system_prompt: str, task: str, injector: FaultInject
                     raise ValueError("arguments must be an object")
                 fault = injector.decide(c["name"])
                 if fault:  # request-level failure: backend never sees it, use a scratch world for the body
-                    delivered = corrupt(fault, c["name"], World().call(c["name"], args))
+                    delivered = corrupt(fault, c["name"], world_cls().call(c["name"], args))
                 else:
                     delivered = world.call(c["name"], args)
             except ValueError as e:
@@ -73,5 +75,6 @@ def run_agent(chat: ChatFn, system_prompt: str, task: str, injector: FaultInject
             events.append({"kind": "tool", "step": steps, "name": c["name"], "args": args,
                            "result": delivered, "fault": fault, "is_error": is_error_result(delivered)})
             messages.append({"role": "tool", "tool_call_id": c["id"], "content": delivered})
-    return {"events": events, "final": final, "steps": steps, "refunds": world.refunds,
+    return {"events": events, "final": final, "steps": steps,
+            "refunds": getattr(world, "refunds", []), "effects": getattr(world, "effects", []),
             "faults": injector.injected}

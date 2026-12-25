@@ -14,12 +14,13 @@ from .agent import BASELINE_PROMPT, run_agent
 from .faults import PROFILES, FaultInjector
 from .grader import FAILURE_MODES, grade
 from .llm import LLMError, LLMToolFormatError
+from .domains import DEFAULT_DOMAIN, DOMAINS, get as get_domain
 from .scenarios import SCENARIOS
 
 MAX_RUNS_PER_JOB = 45
 
 
-def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize(results: list[dict[str, Any]], domain=None) -> dict[str, Any]:
     valid = [r for r in results if not r.get("infra_error")]
     passed = [r for r in valid if r["passed"]]
 
@@ -30,7 +31,8 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
 
     by_fault = {p: rate([r for r in valid if r["profile"] == p]) for p in PROFILES
                 if any(r["profile"] == p for r in valid)}
-    by_scenario = {s: rate([r for r in valid if r["scenario"] == s]) for s in SCENARIOS
+    scen = (domain.scenarios if domain is not None else SCENARIOS)
+    by_scenario = {s: rate([r for r in valid if r["scenario"] == s]) for s in scen
                    if any(r["scenario"] == s for r in valid)}
     modes = {m: sum(1 for r in valid if r["mode"] == m) for m in FAILURE_MODES}
     clean = by_fault.get("none")
@@ -61,10 +63,11 @@ class Job:
 
     def public(self, with_events: bool = False) -> dict[str, Any]:
         rows = self.results if with_events else [{k: v for k, v in r.items() if k != "events"} for r in self.results]
+        dom = get_domain((self.config or {}).get("domain"))
         return {"id": self.id, "created": self.created, "config": self.config, "status": self.status,
                 "error": self.error, "total": self.total, "done": len(self.results),
                 "parent_id": self.parent_id, "child_id": self.child_id, "suggestion": self.suggestion,
-                "summary": summarize(self.results), "results": rows}
+                "summary": summarize(self.results, dom), "results": rows}
 
 
 class Store:
@@ -104,11 +107,12 @@ class Store:
 def validate_config(cfg: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(cfg, dict):
         raise ValueError("config must be an object")
-    raw_s = cfg["scenarios"] if "scenarios" in cfg else list(SCENARIOS)
+    dom = get_domain(cfg.get("domain"))
+    raw_s = cfg["scenarios"] if "scenarios" in cfg else list(dom.scenarios)
     raw_f = cfg["faults"] if "faults" in cfg else list(PROFILES)
     if not isinstance(raw_s, list) or not isinstance(raw_f, list):
         raise ValueError("scenarios and faults must be lists")
-    scenarios = [s for s in raw_s if isinstance(s, str) and s in SCENARIOS]
+    scenarios = [s for s in raw_s if isinstance(s, str) and s in dom.scenarios]
     profiles = [p for p in raw_f if isinstance(p, str) and p in PROFILES]
     if "none" not in profiles:
         profiles.insert(0, "none")  # always keep a clean control group
@@ -116,34 +120,36 @@ def validate_config(cfg: dict[str, Any]) -> dict[str, Any]:
         runs = max(1, min(int(cfg.get("runs_per_cell", 1)), 5))
     except (TypeError, ValueError) as e:
         raise ValueError("runs_per_cell must be a number") from e
-    prompt = (cfg.get("prompt") if isinstance(cfg.get("prompt"), str) and cfg.get("prompt").strip() else BASELINE_PROMPT).strip()[:4000]
+    prompt = (cfg.get("prompt") if isinstance(cfg.get("prompt"), str) and cfg.get("prompt").strip() else dom.prompt).strip()[:4000]
     if not scenarios:
         raise ValueError("no valid scenarios selected")
     total = len(scenarios) * len(profiles) * runs
     if total > MAX_RUNS_PER_JOB:
         raise ValueError(f"{total} runs requested, limit is {MAX_RUNS_PER_JOB} (free LLM tier)")
-    return {"scenarios": scenarios, "faults": profiles, "runs_per_cell": runs, "prompt": prompt,
-            "label": str(cfg.get("label") or "run")[:40]}
+    return {"domain": dom.key, "scenarios": scenarios, "faults": profiles, "runs_per_cell": runs,
+            "prompt": prompt, "label": str(cfg.get("label") or "run")[:40]}
 
 
 def execute(job: Job, chat: Callable, store: Store, workers: int = 3) -> None:
     cfg = job.config
+    dom = get_domain(cfg.get("domain"))
     cells = [(s, p, k) for s in cfg["scenarios"] for p in cfg["faults"] for k in range(cfg["runs_per_cell"])]
     job.total = len(cells)
     job.status = "running"
 
     def one(i_cell: tuple[int, tuple[str, str, int]]) -> dict[str, Any]:
         i, (s, p, k) = i_cell
-        sc = SCENARIOS[s]
+        sc = dom.scenarios[s]
         base = {"idx": i, "scenario": s, "profile": p, "seed": i}
         try:
-            trace = run_agent(chat, cfg["prompt"], sc["task"], FaultInjector(p, seed=i))
+            trace = run_agent(chat, cfg["prompt"], sc["task"], FaultInjector(p, seed=i), domain=dom)
         except (LLMError, LLMToolFormatError) as e:
             return {**base, "passed": False, "mode": None, "why": "", "infra_error": str(e)[:200],
                     "answer": "", "steps": 0, "events": [], "faults": [], "refunds": []}
-        g = grade(trace, sc)
+        g = dom.grade(trace, sc)
         return {**base, **g, "answer": trace["final"] or "", "steps": trace["steps"],
-                "events": trace["events"], "faults": trace["faults"], "refunds": trace["refunds"]}
+                "events": trace["events"], "faults": trace["faults"],
+                "refunds": trace.get("refunds", []), "effects": trace.get("effects", [])}
 
     try:
         with ThreadPoolExecutor(max_workers=workers) as pool:

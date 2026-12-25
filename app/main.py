@@ -17,6 +17,7 @@ from .agent import BASELINE_PROMPT
 from .faults import FAULT_TYPES, PROFILES
 from .harness import MAX_RUNS_PER_JOB, Job, Store, execute, validate_config
 from .llm import LLMClient, LLMError
+from .domains import DEFAULT_DOMAIN, DOMAINS
 from .scenarios import SCENARIOS
 
 ROOT = Path(__file__).parent
@@ -77,7 +78,9 @@ def health() -> dict[str, Any]:
 
 @app.get("/api/config")
 def config() -> dict[str, Any]:
-    return {"scenarios": {k: {"title": v["title"], "task": v["task"]} for k, v in SCENARIOS.items()},
+    return {"domain": DEFAULT_DOMAIN,
+            "domains": {k: v.public() for k, v in DOMAINS.items()},
+            "scenarios": {k: {"title": v["title"], "task": v["task"]} for k, v in SCENARIOS.items()},
             "faults": {**FAULT_TYPES, "none": "Control: no faults.", "chaos": "Random mix of all fault types."},
             "profiles": PROFILES, "baseline_prompt": BASELINE_PROMPT, "model": llm.model, "fixer_model": fixer_llm.model,
             "max_runs": MAX_RUNS_PER_JOB, "has_reference": (ROOT / "reference_run.json").exists()}
